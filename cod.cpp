@@ -4,23 +4,29 @@
 #include <glm/glm.hpp>
 #include <vector>
 
-// Vertex shader: now supports instancing via a per-instance offset
+// Struct to hold both offset and color
+struct InstanceData {
+    glm::vec3 offset;
+    glm::vec3 color;
+};
+
+// Vertex shader: supports instancing via a per-instance struct
 const char* vertexShaderSource = R"(
 #version 330 core
-layout (location = 0) in vec3 aPos;
-layout (location = 1) in vec3 aColor;
-layout (location = 2) in vec3 instanceOffset; // new: per-instance position
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 instanceOffset;
+layout(location = 2) in vec3 instanceColor;
 
 out vec3 ourColor;
 
 void main()
 {
-    gl_Position = vec4(aPos + instanceOffset, 1.0); // add per-instance offset
-    ourColor = aColor;
+    gl_Position = vec4(aPos + instanceOffset, 1.0);
+    ourColor = instanceColor;
 }
 )";
 
-// Fragment shader (same)
+// Fragment shader
 const char* fragmentShaderSource = R"(
 #version 330 core
 in vec3 ourColor;
@@ -39,7 +45,7 @@ int WinMain()
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
-    GLFWwindow* window = glfwCreateWindow(1000, 900, "Instanced Triangles", NULL, NULL);
+    GLFWwindow* window = glfwCreateWindow(1000, 900, "Instanced Triangles Single Vector", NULL, NULL);
     glfwMakeContextCurrent(window);
 
     if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress))
@@ -50,50 +56,45 @@ int WinMain()
 
     glViewport(0, 0, 1000, 900);
 
-    // Vertex data: 2 triangles (each with position + color)
+    // Triangle vertices (we reuse for all instances)
     float vertices[] = {
-        // first triangle
-        -0.9f, -0.5f, 0.0f,  1.0f, 0.5f, 0.2f,
-         0.0f, -0.5f, 0.0f,  1.0f, 0.5f, 0.2f,
-        -0.45f, 0.5f, 0.0f,  1.0f, 0.5f, 0.2f,
-
-        // second triangle
-         0.0f, -0.5f, 0.0f,  0.0f, 1.0f, 1.0f,
-         0.9f, -0.5f, 0.0f,  0.0f, 1.0f, 1.0f,
-         0.45f, 0.5f, 0.0f,  0.0f, 1.0f, 1.0f
+        -0.45f, -0.5f, 0.0f,
+         0.45f, -0.5f, 0.0f,
+         0.0f,  0.5f, 0.0f
     };
 
-    // Offsets for each instance (triangle) - you can control these individually
-    std::vector<glm::vec3> offsets = {
-        glm::vec3(0.0f, 0.0f, 0.0f), // first triangle
-        glm::vec3(0.0f, 0.0f, 0.0f)  // second triangle
+    // All instances: position + color in one vector
+    std::vector<InstanceData> instances = {
+        {{-0.45f, 0.0f, 0.0f}, {1.0f, 0.5f, 0.2f}}, // first triangle (orange)
+        {{0.45f, 0.0f, 0.0f}, {0.0f, 1.0f, 1.0f}}   // second triangle (cyan)
     };
 
-    unsigned int VAO, VBO, instanceVBO;
+    unsigned int VAO, VBO, instanceVBO[2];
     glGenVertexArrays(1, &VAO);
     glGenBuffers(1, &VBO);
-    glGenBuffers(1, &instanceVBO);
+    glGenBuffers(2, instanceVBO);
 
     glBindVertexArray(VAO);
 
-    // Vertex data
+    // Vertex buffer
     glBindBuffer(GL_ARRAY_BUFFER, VBO);
     glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
-
-    // Position attribute
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
 
-    // Color attribute
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void*)(3 * sizeof(float)));
+    // Instance offset buffer
+    glBindBuffer(GL_ARRAY_BUFFER, instanceVBO[0]);
+    glBufferData(GL_ARRAY_BUFFER, instances.size() * sizeof(InstanceData), instances.data(), GL_DYNAMIC_DRAW);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(InstanceData), (void*)0); // offset at start
     glEnableVertexAttribArray(1);
+    glVertexAttribDivisor(1, 1);
 
-    // Instance offset attribute
-    glBindBuffer(GL_ARRAY_BUFFER, instanceVBO);
-    glBufferData(GL_ARRAY_BUFFER, offsets.size() * sizeof(glm::vec3), offsets.data(), GL_DYNAMIC_DRAW);
-    glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, 3 * sizeof(float), (void*)0);
+    // Instance color buffer
+    glBindBuffer(GL_ARRAY_BUFFER, instanceVBO[1]);
+    glBufferData(GL_ARRAY_BUFFER, instances.size() * sizeof(InstanceData), instances.data(), GL_DYNAMIC_DRAW);
+    glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, sizeof(InstanceData), (void*)(offsetof(InstanceData, color)));
     glEnableVertexAttribArray(2);
-    glVertexAttribDivisor(2, 1); // IMPORTANT: tells OpenGL this is per-instance
+    glVertexAttribDivisor(2, 1);
 
     // Compile shaders
     unsigned int vertexShader = glCreateShader(GL_VERTEX_SHADER);
@@ -104,7 +105,6 @@ int WinMain()
     glShaderSource(fragmentShader, 1, &fragmentShaderSource, NULL);
     glCompileShader(fragmentShader);
 
-    // Shader program
     unsigned int shaderProgram = glCreateProgram();
     glAttachShader(shaderProgram, vertexShader);
     glAttachShader(shaderProgram, fragmentShader);
@@ -114,25 +114,33 @@ int WinMain()
 
     float offsetX = 0.0f;
 
-    // Render loop
     while (!glfwWindowShouldClose(window))
     {
         glClearColor(0.1f, 0.1f, 0.15f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
 
-        // update first triangle offset individually
+        // Move first triangle right
         offsetX += 0.001f;
-        offsets[0].x = offsetX;
+        instances[0].offset.x = offsetX;
 
-        // send updated offsets to GPU
-        glBindBuffer(GL_ARRAY_BUFFER, instanceVBO);
-        glBufferSubData(GL_ARRAY_BUFFER, 0, offsets.size() * sizeof(glm::vec3), offsets.data());
+        // Spawn a new red triangle moving left when R is pressed
+        if (glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS)
+        {
+            instances.push_back({ {0.8f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f} });
+        }
 
+        // Move last red triangle left
+        if (instances.size() > 2) instances.back().offset.x -= 0.002f;
+
+        // Update GPU buffers
+        glBindBuffer(GL_ARRAY_BUFFER, instanceVBO[0]);
+        glBufferData(GL_ARRAY_BUFFER, instances.size() * sizeof(InstanceData), instances.data(), GL_DYNAMIC_DRAW);
+        glBindBuffer(GL_ARRAY_BUFFER, instanceVBO[1]);
+        glBufferData(GL_ARRAY_BUFFER, instances.size() * sizeof(InstanceData), instances.data(), GL_DYNAMIC_DRAW);
+          
         glUseProgram(shaderProgram);
         glBindVertexArray(VAO);
-
-        // Instanced draw: draws both triangles in **one call**
-        glDrawArraysInstanced(GL_TRIANGLES, 0, 3, offsets.size()); // 3 vertices per triangle, N instances
+        glDrawArraysInstanced(GL_TRIANGLES, 0, 3, instances.size());
 
         glfwSwapBuffers(window);
         glfwPollEvents();
